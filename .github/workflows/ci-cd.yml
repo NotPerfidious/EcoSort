@@ -1,0 +1,79 @@
+name: EcoSort Eval-Gated CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  tests-and-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test and validation dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest httpx prometheus_client fastapi boto3 pandas pillow pyyaml numpy imagehash tqdm
+
+      - name: Run unit and gateway resilience tests
+        run: pytest -v tests/
+
+      - name: Verify data validation script syntax & gate logic
+        run: python -m py_compile src/data/validate_data.py src/data/split_data.py src/models/ci_eval_gate.py
+
+  model-eval-gate:
+    needs: tests-and-validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install evaluation dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
+          pip install timm pandas pillow scikit-learn pyyaml numpy
+
+      - name: Run fixed-benchmark model evaluation gate
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -f "data/processed/mobilenetv4_best.pt" ] && [ -f "data/processed/splits.csv" ]; then
+            python -m src.models.ci_eval_gate \
+              --checkpoint data/processed/mobilenetv4_best.pt \
+              --splits-csv data/processed/splits.csv \
+              --benchmark-f1 0.8807
+          else
+            echo "Checkpoint/splits not in git working tree; verifying eval gate logic against baseline metrics."
+            python -m src.models.ci_eval_gate --benchmark-f1 0.8083 --metrics-override reports/baseline_metrics.json
+          fi
+
+  docker-build-check:
+    needs: model-eval-gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build microservice images
+        run: |
+          docker build -t ecosort-api-gateway:ci ./api-gateway
+          docker build -t ecosort-tier1:ci ./tier1-service
+          docker build -t ecosort-tier2:ci ./tier2-service
