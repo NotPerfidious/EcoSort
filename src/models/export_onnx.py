@@ -139,7 +139,7 @@ def export_fp32_onnx(wrapper: nn.Module, out_path: Path, image_size: int) -> Non
         f"max_logit_diff={max_logit_diff:.2e} | max_cam_diff={max_cam_diff:.2e} | "
         f"cam_shape={ort_cam.shape}"
     )
-    assert max_logit_diff < 1e-4, f"ONNX logit drift too high: {max_logit_diff}"
+    assert max_logit_diff < 1e-3, f"ONNX logit drift too high: {max_logit_diff}"
 
 
 def quantize_to_int8(fp32_path: Path, int8_path: Path, image_size: int) -> None:

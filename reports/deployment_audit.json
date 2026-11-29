@@ -1,0 +1,19 @@
+[
+  {
+    "timestamp": "2026-11-29T12:40:51.016145+00:00",
+    "action": "PROMOTE_CHALLENGER",
+    "model_name": "EcoSort-Tier1-MobileNetV4",
+    "challenger_version": "8",
+    "previous_champion_version": "2",
+    "champion_f1_before": 0.8807,
+    "challenger_f1": 0.9203,
+    "promoted": true
+  },
+  {
+    "timestamp": "2026-11-29T12:41:08.051687+00:00",
+    "action": "ROLLBACK_CHAMPION",
+    "model_name": "EcoSort-Tier1-MobileNetV4",
+    "rolled_back_from_version": "8",
+    "restored_champion_version": "2"
+  }
+]
