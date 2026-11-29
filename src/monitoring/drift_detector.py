@@ -25,12 +25,17 @@ def ks_2sample_stat_and_pvalue(a: np.ndarray, b: np.ndarray) -> Dict[str, float]
     en = math.sqrt((n1 * n2) / float(n1 + n2))
     lam = (en + 0.12 + 0.11 / en) * d_stat
     # Kolmogorov survival approximation
-    terms = [2.0 * ((-1.0) ** (k - 1)) * math.exp(-2.0 * (lam**2) * (k**2)) for k in range(1, 6)]
+    terms = [
+        2.0 * ((-1.0) ** (k - 1)) * math.exp(-2.0 * (lam**2) * (k**2))
+        for k in range(1, 6)
+    ]
     p_val = max(0.0, min(1.0, sum(terms)))
     return {"ks_stat": round(d_stat, 4), "p_value": round(p_val, 4)}
 
 
-def compute_psi(expected_probs: Dict[str, float], actual_probs: Dict[str, float]) -> float:
+def compute_psi(
+    expected_probs: Dict[str, float], actual_probs: Dict[str, float]
+) -> float:
     """Population Stability Index (PSI) across class distributions."""
     eps = 1e-6
     psi = 0.0
@@ -87,7 +92,9 @@ def write_html_report(report: Dict[str, Any], html_path: Path) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Detect input and prediction drift for EcoSort.")
+    parser = argparse.ArgumentParser(
+        description="Detect input and prediction drift for EcoSort."
+    )
     parser.add_argument(
         "--reference-stats", type=Path, default=Path("models/reference_stats.json")
     )
@@ -98,9 +105,15 @@ def main() -> None:
     parser.add_argument("--ks-p-threshold", type=float, default=0.05)
     parser.add_argument("--psi-threshold", type=float, default=0.20)
     parser.add_argument("--min-confidence", type=float, default=0.75)
-    parser.add_argument("--json-out", type=Path, default=Path("reports/drift_report.json"))
-    parser.add_argument("--html-out", type=Path, default=Path("reports/drift_report.html"))
+    parser.add_argument(
+        "--json-out", type=Path, default=Path("reports/drift_report.json")
+    )
+    parser.add_argument(
+        "--html-out", type=Path, default=Path("reports/drift_report.html")
+    )
     parser.add_argument("--auto-retrain", action="store_true")
+    parser.add_argument("--tier1-url", type=str, default="http://localhost:8001")
+
     args = parser.parse_args()
 
     if not args.reference_stats.exists():
@@ -119,7 +132,11 @@ def main() -> None:
 
     records = load_telemetry(args.telemetry_path, args.window_size)
     cur_brightness = np.array(
-        [float(r["brightness"]) for r in records if "brightness" in r and r["brightness"] is not None],
+        [
+            float(r["brightness"])
+            for r in records
+            if "brightness" in r and r["brightness"] is not None
+        ],
         dtype=np.float64,
     )
     cur_conf = np.array(
@@ -134,13 +151,18 @@ def main() -> None:
     cats = [r.get("final_category") for r in records if r.get("final_category")]
     total_cats = max(len(cats), 1)
     cur_priors = {
-        cls: round(sum(1 for c in cats if c == cls) / total_cats, 4) for cls in ref_priors
+        cls: round(sum(1 for c in cats if c == cls) / total_cats, 4)
+        for cls in ref_priors
     }
 
     brightness_ks = ks_2sample_stat_and_pvalue(ref_brightness, cur_brightness)
     conf_ks = ks_2sample_stat_and_pvalue(ref_conf, cur_conf)
     psi_score = compute_psi(ref_priors, cur_priors)
-    mean_conf = float(np.mean(cur_conf)) if len(cur_conf) > 0 else float(ref.get("prediction_stats", {}).get("confidence_mean", 1.0))
+    mean_conf = (
+        float(np.mean(cur_conf))
+        if len(cur_conf) > 0
+        else float(ref.get("prediction_stats", {}).get("confidence_mean", 1.0))
+    )
 
     reasons: List[str] = []
     if len(cur_brightness) > 0 and brightness_ks["p_value"] < args.ks_p_threshold:
@@ -150,7 +172,9 @@ def main() -> None:
     if len(cats) > 0 and psi_score >= args.psi_threshold:
         reasons.append(f"class_distribution_psi_drift (psi={psi_score})")
     if mean_conf < args.min_confidence:
-        reasons.append(f"mean_confidence_below_threshold ({mean_conf:.4f} < {args.min_confidence})")
+        reasons.append(
+            f"mean_confidence_below_threshold ({mean_conf:.4f} < {args.min_confidence})"
+        )
 
     report = {
         "drift_detected": len(reasons) > 0,
@@ -158,7 +182,11 @@ def main() -> None:
         "window_samples": len(records),
         "input_brightness": {
             "ref_mean": ref.get("input_stats", {}).get("brightness_mean"),
-            "cur_mean": round(float(np.mean(cur_brightness)), 5) if len(cur_brightness) > 0 else None,
+            "cur_mean": (
+                round(float(np.mean(cur_brightness)), 5)
+                if len(cur_brightness) > 0
+                else None
+            ),
             **brightness_ks,
         },
         "prediction_confidence": {
@@ -184,9 +212,18 @@ def main() -> None:
     )
 
     if report["drift_detected"] and args.auto_retrain:
-        print("[drift_detector] Auto-retrain triggered -> running src.pipeline.retrain_and_promote")
+        print(
+            "[drift_detector] Auto-retrain triggered -> running src.pipeline.retrain_and_promote"
+        )
         subprocess.run(
-            [sys.executable, "-m", "src.pipeline.retrain_and_promote"],
+            [
+                sys.executable,
+                "-m",
+                "src.pipeline.retrain_and_promote",
+                "--export-onnx",
+                "--tier1-url",
+                args.tier1_url,
+            ],
             check=False,
         )
 

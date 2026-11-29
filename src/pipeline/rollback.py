@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List
+import shutil
 
 import httpx
 from mlflow.tracking import MlflowClient
@@ -37,10 +38,16 @@ def notify_tier1_reload(tier1_url: str) -> bool:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Safely roll back @champion alias in MLflow.")
-    parser.add_argument("--version", type=str, default=None, help="Target version to restore.")
+    parser = argparse.ArgumentParser(
+        description="Safely roll back @champion alias in MLflow."
+    )
+    parser.add_argument(
+        "--version", type=str, default=None, help="Target version to restore."
+    )
     parser.add_argument("--tier1-url", type=str, default="http://localhost:8001")
-    parser.add_argument("--audit-path", type=Path, default=Path("reports/deployment_audit.json"))
+    parser.add_argument(
+        "--audit-path", type=Path, default=Path("reports/deployment_audit.json")
+    )
     args = parser.parse_args()
 
     params = load_params("params.yaml")
@@ -71,6 +78,16 @@ def main() -> None:
         "restored_champion_version": target_ver,
     }
     append_audit_log(args.audit_path, event)
+
+    backup_dir = Path("models/backup")
+    restored_files = []
+    for fname in ("mobilenetv4_fp32.onnx", "mobilenetv4_int8.onnx"):
+        bak = backup_dir / fname
+        if bak.exists():
+            shutil.copy2(bak, Path("models") / fname)
+            restored_files.append(fname)
+    if restored_files:
+        print(f"[rollback] Restored backed-up ONNX artifacts: {restored_files}")
 
     notify_tier1_reload(args.tier1_url)
     print(

@@ -15,8 +15,15 @@ from PIL import Image
 from sklearn.metrics import accuracy_score, f1_score
 from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
+import shutil
+import torch
 
-from src.utils.tracking import get_standard_run_tags, load_params, set_global_seed, setup_mlflow
+from src.utils.tracking import (
+    get_standard_run_tags,
+    load_params,
+    set_global_seed,
+    setup_mlflow,
+)
 
 CLASS_NAMES = ["Recycle", "Compost", "Landfill"]
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
@@ -118,15 +125,21 @@ def train_and_eval_challenger(
         seed = int(params["project"]["seed"])
 
         if max_train_samples is not None and len(train_df) > max_train_samples:
-            train_df = train_df.sample(n=max_train_samples, random_state=seed).reset_index(drop=True)
+            train_df = train_df.sample(
+                n=max_train_samples, random_state=seed
+            ).reset_index(drop=True)
         if max_eval_samples is not None and len(test_df) > max_eval_samples:
-            test_df = test_df.sample(n=max_eval_samples, random_state=seed).reset_index(drop=True)
+            test_df = test_df.sample(n=max_eval_samples, random_state=seed).reset_index(
+                drop=True
+            )
 
         train_tf = transforms.Compose(
             [
                 transforms.Resize((image_size, image_size)),
                 transforms.RandomHorizontalFlip(p=0.5),
-                transforms.ColorJitter(brightness=0.35, contrast=0.35, saturation=0.25, hue=0.05),
+                transforms.ColorJitter(
+                    brightness=0.35, contrast=0.35, saturation=0.25, hue=0.05
+                ),
                 transforms.ToTensor(),
                 transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
             ]
@@ -202,7 +215,9 @@ def train_and_eval_challenger(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Closed-loop Challenger retraining and promotion.")
+    parser = argparse.ArgumentParser(
+        description="Closed-loop Challenger retraining and promotion."
+    )
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--unfreeze-blocks", type=int, default=0)
     parser.add_argument("--batch-size", type=int, default=8)
@@ -212,7 +227,9 @@ def main() -> None:
     parser.add_argument("--skip-train", action="store_true")
     parser.add_argument("--export-onnx", action="store_true")
     parser.add_argument("--tier1-url", type=str, default="http://localhost:8001")
-    parser.add_argument("--audit-path", type=Path, default=Path("reports/deployment_audit.json"))
+    parser.add_argument(
+        "--audit-path", type=Path, default=Path("reports/deployment_audit.json")
+    )
     args = parser.parse_args()
 
     params = load_params("params.yaml")
@@ -302,7 +319,25 @@ def main() -> None:
             client.set_registered_model_alias(model_name, "champion", new_version)
 
     if promoted and args.export_onnx:
-        subprocess.run([sys.executable, "-m", "src.models.export_onnx"], check=False)
+
+        backup_dir = Path("models/backup")
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        for fname in ("mobilenetv4_fp32.onnx", "mobilenetv4_int8.onnx"):
+            src_onnx = Path("models") / fname
+            if src_onnx.exists():
+                shutil.copy2(src_onnx, backup_dir / fname)
+
+        ckpt_path = Path(params["mobilenetv4"]["checkpoint_path"])
+        ckpt_payload = {
+            "model_name": arch_name,
+            "num_classes": len(CLASS_NAMES),
+            "image_size": int(params["mobilenetv4"]["image_size"]),
+            "dropout": float(params["mobilenetv4"].get("dropout", 0.2)),
+            "model_state_dict": model.state_dict(),
+        }
+        torch.save(ckpt_payload, ckpt_path)
+
+        subprocess.run([sys.executable, "-m", "src.models.export_onnx"], check=True)
         notify_tier1_reload(args.tier1_url)
 
     event = {
